@@ -92,6 +92,7 @@ The OpenSSH server daemon (sshd) and the sftp server.
 %if %{with fido}
     --with-security-key-builtin \
 %endif
+    --with-mantype=man \
     --with-ipaddr-display \
     --with-pie \
     --without-zlib-version-check \
@@ -108,7 +109,7 @@ install -D -m 0644 %{SOURCE1} %{buildroot}%{_sysconfdir}/pam.d/sshd
 install -D -m 0644 %{SOURCE2} %{buildroot}%{_unitdir}/sshd.service
 install -D -m 0640 %{SOURCE3} %{buildroot}%{_sysconfdir}/sysconfig/sshd
 install -m 0755 contrib/ssh-copy-id %{buildroot}%{_bindir}/ssh-copy-id
-install -m 0644 contrib/ssh-copy-id.1 %{buildroot}%{_mandir}/man1/ssh-copy-id.1
+install -D -m 0644 contrib/ssh-copy-id.1 %{buildroot}%{_mandir}/man1/ssh-copy-id.1
 
 # Config defaults: enable PAM and drop-in directories. Include must come first
 # because the first value seen for an option wins.
