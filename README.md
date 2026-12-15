@@ -33,19 +33,18 @@ as the distribution's packages with a higher version, so a normal `dnf upgrade` 
 ### From the yum repository
 
 ```bash
-sudo curl -o /etc/yum.repos.d/openssh.repo https://<owner>.github.io/<repo>/openssh.repo
+sudo curl -o /etc/yum.repos.d/openssh.repo https://genomedk.github.io/openssh-rpms/openssh.repo
 sudo dnf upgrade openssh openssh-clients openssh-server
 ssh -V
 ```
 
-(Replace `<owner>/<repo>` with this repository's GitHub path.)
 To go back to the distribution's version: remove the repo file, then
 `sudo dnf distro-sync openssh openssh-clients openssh-server`.
 
 ### Manually
 
 Download the RPMs for your release (`.el8`, `.el9`, `.el10`) from the
-[Releases](../../releases) page and install them with `sudo dnf install ./openssh*.x86_64.rpm`.
+[Releases](https://github.com/GenomeDK/openssh-rpms/releases) page and install them with `sudo dnf install ./openssh*.x86_64.rpm`.
 
 ## Before you install: things to know
 
