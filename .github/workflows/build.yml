@@ -1,0 +1,172 @@
+name: Build OpenSSH RPMs
+
+on:
+  schedule:
+    - cron: '17 5 * * *'          # daily: look for a new upstream release
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'OpenSSH version to build (blank = latest upstream)'
+        required: false
+        default: ''
+      force:
+        description: 'Rebuild even if this version/release was already published'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - openssh.spec
+      - sources/**
+      - scripts/**
+      - .github/workflows/build.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-openssh
+  cancel-in-progress: false
+
+env:
+  KEEP_RELEASES: 3               # how many releases stay in the yum repo
+
+jobs:
+  check:
+    name: Detect new release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.v.outputs.build }}
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          VERSION="${INPUT_VERSION:-$(scripts/latest-version.sh)}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+p[0-9]+$ ]] || { echo "bad version '$VERSION'"; exit 1; }
+          REL="$(sed -nE 's/^%global spec_release[[:space:]]+([0-9]+).*/\1/p' openssh.spec)"
+          TAG="v${VERSION}-${REL}"
+          DRAFT="$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null || echo missing)"
+          BUILD=true
+          if [ "$DRAFT" = false ] && [ "$INPUT_FORCE" != true ]; then
+            BUILD=false
+            echo "::notice::$TAG already published, nothing to do"
+          elif [ "$DRAFT" = missing ]; then
+            # Draft release collects the RPMs; it is published once every build succeeded.
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+              --title "OpenSSH ${VERSION} (EL8/9/10 RPMs, packaging r${REL})" \
+              --notes "RPMs for upstream OpenSSH ${VERSION}, built from the signed upstream tarball."
+          fi
+          { echo "build=$BUILD"; echo "version=$VERSION"; echo "tag=$TAG"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: el${{ matrix.el }}
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        el: [8, 9, 10]
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch and verify upstream tarball
+        run: scripts/fetch-source.sh "$VERSION" sources
+
+      - name: Build RPMs in AlmaLinux ${{ matrix.el }}
+        run: |
+          docker run --rm -v "$PWD":/work -e OPENSSH_VERSION="$VERSION" \
+            almalinux:${{ matrix.el }} /work/scripts/build-rpm.sh
+          sudo chown -R "$USER" out
+
+      # archive:false uploads the file itself (no zip); it takes exactly one file
+      # per step, and the artifact is named after the file.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/openssh-[0-9]*.x86_64.rpm
+          archive: false
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/openssh-clients-[0-9]*.x86_64.rpm
+          archive: false
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/openssh-server-[0-9]*.x86_64.rpm
+          archive: false
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/openssh-[0-9]*.src.rpm
+          archive: false
+
+      - name: Attach RPMs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" --clobber \
+            out/openssh-[0-9]*.x86_64.rpm \
+            out/openssh-clients-[0-9]*.x86_64.rpm \
+            out/openssh-server-[0-9]*.x86_64.rpm
+          gh release upload "$TAG" --clobber out/openssh-[0-9]*.src.rpm
+
+  publish:
+    name: Publish release
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$TAG" --draft=false --latest
+
+  pages:
+    name: Update yum repository (GitHub Pages)
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read     # gh release download
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: cfg
+        uses: actions/configure-pages@v6
+
+      - name: Collect RPMs from the latest releases
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq createrepo-c
+          mkdir -p rpms
+          for t in $(gh release list --exclude-drafts --limit "$KEEP_RELEASES" --json tagName -q '.[].tagName'); do
+            gh release download "$t" --dir rpms --pattern '*.rpm' --skip-existing
+          done
+          ls -l rpms
+
+      - name: Build repository metadata
+        run: scripts/make-repo.sh rpms site "${{ steps.cfg.outputs.base_url }}"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
