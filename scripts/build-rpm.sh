@@ -29,6 +29,16 @@ cp "$TOP"/RPMS/*/*.rpm "$TOP"/SRPMS/*.rpm out/
 dnf -y install out/openssh-[0-9]*.$(uname -m).rpm \
                out/openssh-clients-[0-9]*.$(uname -m).rpm \
                out/openssh-server-[0-9]*.$(uname -m).rpm
-ssh -V 2>&1 | tee /dev/stderr | grep -q "$OPENSSH_VERSION"
+# Upstream's tarball name and version.h can disagree on the portable suffix
+# (openssh-10.7p1.tar.gz reports 10.7p2), so require X.Y to match and only warn
+# about the rest.
+REPORTED="$(ssh -V 2>&1)"
+if [[ "$REPORTED" != "OpenSSH_${OPENSSH_VERSION%p*}p"* ]]; then
+  echo "ERROR: built ssh reports '$REPORTED', expected OpenSSH $OPENSSH_VERSION" >&2
+  exit 1
+fi
+if [[ "$REPORTED" != "OpenSSH_${OPENSSH_VERSION}"[,\ ]* ]]; then
+  echo "::warning::tarball $OPENSSH_VERSION builds a binary reporting '$REPORTED'"
+fi
 ssh-keygen -A
 /usr/sbin/sshd -t
