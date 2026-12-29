@@ -72,7 +72,10 @@ Requires(pre):  shadow-utils
 The OpenSSH server daemon (sshd) and the sftp server.
 
 %prep
-%autosetup -n openssh-%{version}
+# The top-level directory inside upstream's tarball does not always match the
+# file name (openssh-10.7p2.tar.gz unpacks to openssh-10.7p1/), so strip it.
+%setup -q -c -T
+tar -xzf %{SOURCE0} --strip-components=1
 
 %build
 %configure \
